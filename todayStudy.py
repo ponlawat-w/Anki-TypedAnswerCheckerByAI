@@ -6,7 +6,14 @@ from anki.utils import ids2str
 from aqt import mw
 
 from .cardText import getCardAnswerText, getCardQuestionText, truncateText
-from .memory import EASE_LABELS, countRatings, describeLatestRatings, getDeckTreeMemory
+from .memory import (
+    EASE_LABELS,
+    countRatings,
+    describeLatestRatings,
+    getDeckName,
+    getDeckTreeMemory,
+)
+from .prompt import buildCardNotationBlock
 from .studyLog import getTypedAnswersSince
 
 # Preview runs on the deck overview while cards are still due today; review runs on the
@@ -72,7 +79,7 @@ PREVIEW_PROMPT_TEMPLATE: str = (
     'Recurring weak points recorded for this learner in this deck:\n{memory}\n\n'
     'Below are up to {cardLimit} of today\'s due cards, the ones the learner has struggled'
     ' with most first. {cardFieldsExplanation}\n\n'
-    '{cards}\n\n'
+    '{cards}{cardNotationBlock}\n\n'
     'Write a short warm-up for today\'s session: 3 to 6 Markdown bullet points on the'
     ' concepts, rules, patterns or distinctions the learner should keep in mind today,'
     ' linking their recurring weak points to the cards coming up. Describe concepts only: do'
@@ -88,7 +95,7 @@ REVIEW_PROMPT_TEMPLATE: str = (
     'Recurring weak points recorded for this learner in this deck:\n{memory}\n\n'
     'Below are up to {cardLimit} of the cards studied today, the ones graded worst today'
     ' first. {cardFieldsExplanation} "todayRatings" lists today\'s self-grades in order.\n\n'
-    '{cards}\n\n'
+    '{cards}{cardNotationBlock}\n\n'
     'Give brief overall feedback on today\'s session in Markdown: what went well, which'
     ' concepts or patterns caused trouble (you may name specific cards, and use what the'
     ' learner typed to pinpoint the mistake), how today relates'
@@ -257,7 +264,12 @@ def _formatTreeMemory(treeMemory: dict[str, list[str]]) -> str:
     return '\n\n'.join(sections)
 
 
-def _buildPreviewPrompt(deck: dict, memory: str, languageInstruction: str) -> Optional[str]:
+def _buildPreviewPrompt(
+    deck: dict,
+    memory: str,
+    cardNotationBlock: str,
+    languageInstruction: str,
+) -> Optional[str]:
     queuedCards = mw.col.sched.get_queued_cards(fetch_limit = QUEUE_FETCH_LIMIT)
     cardIds = list(dict.fromkeys(queuedCard.card.id for queuedCard in queuedCards.cards))
     if not cardIds:
@@ -288,6 +300,7 @@ def _buildPreviewPrompt(deck: dict, memory: str, languageInstruction: str) -> Op
         cardLimit = TODAY_STUDY_CARD_LIMIT,
         cardFieldsExplanation = CARD_FIELDS_EXPLANATION,
         cards = _formatCards(descriptions),
+        cardNotationBlock = cardNotationBlock,
         languageInstruction = languageInstruction,
     )
 
@@ -299,7 +312,12 @@ def _summarizeWorstRatings(ratingsByCard: dict[int, list[int]]) -> str:
     return ', '.join(f'{EASE_LABELS[ease]} {count}' for ease, count in worstCounts.items())
 
 
-def _buildReviewPrompt(deck: dict, memory: str, languageInstruction: str) -> Optional[str]:
+def _buildReviewPrompt(
+    deck: dict,
+    memory: str,
+    cardNotationBlock: str,
+    languageInstruction: str,
+) -> Optional[str]:
     ratingsByCard = _getTodayRatingsByCard(_getDeckIds(deck))
     if not ratingsByCard:
         return None
@@ -333,26 +351,27 @@ def _buildReviewPrompt(deck: dict, memory: str, languageInstruction: str) -> Opt
         cardLimit = TODAY_STUDY_CARD_LIMIT,
         cardFieldsExplanation = CARD_FIELDS_EXPLANATION,
         cards = _formatCards(descriptions),
+        cardNotationBlock = cardNotationBlock,
         languageInstruction = languageInstruction,
     )
 
 
-def buildTodayStudyPrompt(mode: str, deck: dict, language: str) -> Optional[str]:
+def buildTodayStudyPrompt(
+    mode: str,
+    deck: dict,
+    language: str,
+    cardNotation: str = '',
+) -> Optional[str]:
     # None when there is nothing to summarise (no memory, or no cards for today).
     treeMemory = getDeckTreeMemory(deck['name'])
     if not treeMemory:
         return None
     memory = _formatTreeMemory(treeMemory)
+    cardNotationBlock = buildCardNotationBlock(cardNotation)
     languageInstruction = LANGUAGE_INSTRUCTION_TEMPLATE.format(language = language)
     if mode == MODE_REVIEW:
-        return _buildReviewPrompt(deck, memory, languageInstruction)
-    return _buildPreviewPrompt(deck, memory, languageInstruction)
-
-
-def _getHomeDeckName(card: Card) -> str:
-    # A card studied in a filtered deck belongs to its home deck (odid).
-    deck = mw.col.decks.get(card.odid or card.did)
-    return deck['name'] if deck else ''
+        return _buildReviewPrompt(deck, memory, cardNotationBlock, languageInstruction)
+    return _buildPreviewPrompt(deck, memory, cardNotationBlock, languageInstruction)
 
 
 def getTodayAgainCardsByDeck(deck: dict) -> dict[str, str]:
@@ -381,7 +400,7 @@ def getTodayAgainCardsByDeck(deck: dict) -> dict[str, str]:
             ratingsByCard[cardId],
             typedAnswers.get(cardId),
         )
-        descriptionsByDeck.setdefault(_getHomeDeckName(card), []).append(description)
+        descriptionsByDeck.setdefault(getDeckName(card), []).append(description)
     return {
         deckName: _formatCards(descriptions)
         for deckName, descriptions in descriptionsByDeck.items()

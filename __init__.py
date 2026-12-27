@@ -17,7 +17,7 @@ from .configDialog import (
 )
 
 from .aiModelWorker import BLOCK_NOTICE, AiModelWorker, ModelRequest, createModelWorker
-from .cardText import normalizeText, stripHtml
+from .cardText import getCardQuestionText, normalizeText
 from .outputBlocks import (
     BLOCK_FAILURE,
     BLOCK_STATUS,
@@ -38,6 +38,7 @@ from .memory import (
     getDeckName,
 )
 from .memoryUpdateQueue import MemoryUpdateQueue, MemoryUpdateTask
+from .prompt import buildCardNotationBlock
 from .studyLog import claimDailyMemoryUpdate, isDailyMemoryUpdateClaimed, saveTypedAnswer
 from .todayStudy import (
     AGAIN_EASE,
@@ -62,6 +63,11 @@ CONTEXT_BLOCK_TEMPLATE: str = (
     " evaluation and gently emphasise the learner's weak points where relevant. Do NOT mention or"
     " quote it, and write your whole response in the same language as the rest of this prompt.\n\n"
     "This card's Anki review history:\n{cardStats}{memorySection}"
+)
+
+CARD_NOTATION_LANGUAGE_INSTRUCTION: str = (
+    "\n\nThe notation guide is for your reference only: write your response in the language of the"
+    " instructions before it, whatever language the guide is in."
 )
 
 MEMORY_SECTION_TEMPLATE: str = (
@@ -100,11 +106,14 @@ def getPromptForCard(card: Card, config: dict) -> str:
     cardTypePrompt: str = prompts.get('cardTypes', {}).get(cardTypeKey, '')
     if cardTypePrompt:
         return cardTypePrompt
-    deckName: str = mw.col.decks.get(card.did)['name']
-    deckPrompt: str = prompts.get('decks', {}).get(deckName, '')
+    deckPrompt: str = prompts.get('decks', {}).get(getDeckName(card), '')
     if deckPrompt:
         return deckPrompt
     return prompts.get('default', DEFAULT_PROMPT)
+
+
+def getCardNotation(config: dict) -> str:
+    return str(config.get('cardNotation', '')).strip()
 
 
 def getSummaryLanguage(config: dict, deckName: str) -> str:
@@ -130,9 +139,14 @@ def buildContextBlock(card: Card) -> str:
     )
 
 
+def buildCheckNotationBlock(config: dict) -> str:
+    cardNotationBlock = buildCardNotationBlock(getCardNotation(config))
+    return cardNotationBlock + CARD_NOTATION_LANGUAGE_INSTRUCTION if cardNotationBlock else ''
+
+
 def buildPrompt(card: Card, config: dict) -> str:
     promptTemplate = getPromptForCard(card, config)
-    cardQuestion = stripHtml(card.question())
+    cardQuestion = getCardQuestionText(card)
     cardAnswer = normalizeText(_state.get('expected', ''))
     userAnswer: str = _state.get('provided', '')
     prompt = (
@@ -141,7 +155,7 @@ def buildPrompt(card: Card, config: dict) -> str:
         .replace('{{cardAnswer}}', cardAnswer)
         .replace('{{userAnswer}}', userAnswer)
     )
-    return prompt + buildContextBlock(card)
+    return prompt + buildCheckNotationBlock(config) + buildContextBlock(card)
 
 
 def _isCurrentWorker(worker: AiModelWorker) -> bool:
@@ -336,6 +350,7 @@ def _requestTodayStudy(mode: str) -> None:
         mode = mode,
         deck = deck,
         language = getSummaryLanguage(config, deck['name']),
+        cardNotation = getCardNotation(config),
     )
     if prompt is None:
         showFinalFailure('Cannot summarise', 'No learning memory or cards for today in this deck.')
@@ -387,7 +402,7 @@ def onRenderComparedAnswer(
 
 
 def _createMemoryUpdateTask(deckName: str, buildPrompt: Callable[..., str]) -> Optional[MemoryUpdateTask]:
-    # Model and keys are captured now; the queue reads the deck's memory when the task starts.
+    # Model, keys and card notation are captured now; the queue reads the deck's memory when the task starts.
     config = mw.addonManager.getConfig(__name__) or {}
     geminiApiKey: str = config.get('apiKey', '').strip()
     claudeApiKey: str = config.get('claudeApiKey', '').strip()
@@ -395,7 +410,7 @@ def _createMemoryUpdateTask(deckName: str, buildPrompt: Callable[..., str]) -> O
         return None
     return MemoryUpdateTask(
         deckName = deckName,
-        buildPrompt = buildPrompt,
+        buildPrompt = partial(buildPrompt, cardNotation = getCardNotation(config)),
         modelId = getModelIds(config)[0],
         geminiApiKey = geminiApiKey,
         claudeApiKey = claudeApiKey,
@@ -407,7 +422,7 @@ def startMemoryUpdate(card: Card, ease: int) -> None:
         deckName = getDeckName(card),
         buildPrompt = partial(
             buildMemoryUpdatePrompt,
-            question = stripHtml(card.question()),
+            question = getCardQuestionText(card),
             expectedAnswer = normalizeText(_state.get('expected', '')),
             userAnswer = _state.get('provided', ''),
             aiResponse = _state.get('lastAiResponse', ''),
@@ -557,6 +572,7 @@ def _migrateConfig(config: dict) -> dict:
         'apiKey': config.get('apiKey', ''),
         'claudeApiKey': config.get('claudeApiKey', ''),
         'summaryLanguages': config.get('summaryLanguages', DEFAULT_CONFIG['summaryLanguages']),
+        'cardNotation': config.get('cardNotation', DEFAULT_CONFIG['cardNotation']),
         'prompts': config.get('prompts', DEFAULT_CONFIG['prompts']),
     }
 

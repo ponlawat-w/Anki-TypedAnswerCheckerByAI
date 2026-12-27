@@ -27,7 +27,7 @@ The add-on keeps a per-deck **learning memory** — a short list of your recurri
 
 Whenever you rate a typed-answer card **Again**, the add-on also logs what you typed (only your latest answer per card is kept). When you finish a deck and its **Congratulations** screen first appears that day, the add-on takes up to 25 of the cards you forgot today, with what you typed, and asks your first configured model to update the memory from them. This runs at most once per deck per day, only when at least one forgotten card has a typed answer from today, and keeps running in the background if you leave the screen. It uses the same model as the per-card update.
 
-On every subsequent AI check, the deck's memory is appended to the prompt so the AI can personalise its feedback and emphasise your known weak points. The memory notes are kept in English internally but the AI is instructed to keep responding in the language of your prompt. Memory is stored in `user_files/memory.json`, and the typed-answer log in `user_files/studyLog.db` (SQLite); both are independent of your other settings (resetting settings does not clear them). You can wipe the memory (not the typed-answer log) from the config dialog with **Clear learning memory (all decks)**.
+On every subsequent AI check, the deck's memory is appended to the prompt so the AI can personalise its feedback and emphasise your known weak points. The memory notes are kept in English internally but the AI is instructed to keep responding in the language of your prompt. Memory is stored in `user_files/memory.json`, and the typed-answer log in `user_files/studyLog.db` (SQLite); both are independent of your other settings (resetting settings does not clear them). You can wipe the memory (not the typed-answer log) from the config dialog with **Clear learning memory (all decks)** on the **Reset** tab.
 
 ### Today's study
 
@@ -49,6 +49,7 @@ Summaries are written in the deck's **Today's Study summary language** (see Conf
 - Renders the AI response as formatted HTML (supports bold, italic, lists, links, code blocks, headers)
 - Shows a **Retry** button on API errors
 - Per-deck and per-card-type prompt overrides — different decks or note type/card combinations can use different prompts
+- Optional card notation guide, so the AI understands the notes and abbreviations you write on your cards
 - Per-deck learning memory that records recurring weak points and personalises future checks, refreshed once a day from the cards you forgot and what you typed
 - AI preview of today's study (before you start) and review of today's session (when you finish) on the deck overview, with keyboard shortcut **I**
 - Config dialog accessible from **Tools > Add-ons**
@@ -62,11 +63,13 @@ Summaries are written in the deck's **Today's Study summary language** (see Conf
 
 1. Install the add-on.
 2. Open **Tools > Add-ons**, select **Typed Answer Checker by AI**, and click **Config**.
-3. Paste your Google AI Studio API key into the **Google AI Studio API key** field and/or your Claude API key into the **Claude API key** field.
+3. On the **Models** tab, paste your Google AI Studio API key into the **Google AI Studio API key** field and/or your Claude API key into the **Claude API key** field.
 4. Add one or more Gemini and/or Claude models in the model list. The add-on tries them in order, falling back to the next on failure.
 5. Click **OK**.
 
 ## Configuration
+
+The settings are grouped into four tabs: **Models** (model list and API keys), **Prompts** (prompts and summary language), **Card notation** and **Reset**. **OK** saves all tabs.
 
 | Setting | Description |
 |---|---|
@@ -77,6 +80,7 @@ Summaries are written in the deck's **Today's Study summary language** (see Conf
 | **Per-deck prompt** | Select a deck from the Prompt Settings dropdown to set a custom prompt for all cards in that deck. |
 | **Today's Study summary language** | Shown below the prompt when **Default** or a deck is selected (hidden for card types). The language the Preview / Review Today's Study summaries are written in. Free text; the default is `English`. A deck left blank uses its nearest parent deck's language, then the default; the box shows the inherited value as a hint. |
 | **Per-card-type prompt** | Select a specific note type + card combination to set a custom prompt for it. Takes priority over deck-level prompts. |
+| **Card notation** | Optional free text explaining the notes and abbreviations in your card text, e.g. `(!x) = not the similar word that starts with x`. It is sent with every AI request for all decks: answer checks, learning memory updates and Today's Study summaries. Empty by default. |
 
 ### Model list behaviour
 
@@ -98,7 +102,7 @@ AI checks always have web search available. The model decides for itself when a 
 When a card is checked, the prompt is selected in this priority order:
 
 1. **Card-type prompt** — if a custom prompt is set for the specific note type + card combination
-2. **Deck prompt** — if a custom prompt is set for the card's deck
+2. **Deck prompt** — if a custom prompt is set for the card's deck (for a card studied in a filtered deck, its home deck)
 3. **Default prompt** — the fallback used when no override is configured
 
 ### Prompt templates
@@ -107,7 +111,7 @@ The prompt supports three placeholders:
 
 | Placeholder | Replaced with |
 |---|---|
-| `{{cardQuestion}}` | The question side of the card (HTML stripped) |
+| `{{cardQuestion}}` | The question side of the card as plain text (HTML stripped, line breaks kept, without the answer box) |
 | `{{cardAnswer}}` | The expected answer (HTML stripped, Unicode normalised) |
 | `{{userAnswer}}` | The answer the user typed |
 

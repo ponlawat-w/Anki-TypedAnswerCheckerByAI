@@ -9,11 +9,14 @@ from aqt.qt import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
+    Qt,
+    QTabWidget,
     QTextEdit,
     QTimer,
     QVBoxLayout,
@@ -65,6 +68,7 @@ DEFAULT_CONFIG: dict = {
         'default': DEFAULT_SUMMARY_LANGUAGE,
         'decks': {},
     },
+    'cardNotation': _defaultConfig['cardNotation'],
     'prompts': {
         'default': DEFAULT_PROMPT,
         'decks': {},
@@ -83,6 +87,16 @@ SUMMARY_LANGUAGE_TOOLTIP: str = (
     "Language of the Preview / Review Today's Study summaries on the deck overview. Free text,"
     ' e.g. "Thai" or "English, with Japanese words in kana". A deck left blank uses its'
     ' parent deck\'s language, then the default.'
+)
+
+CARD_NOTATION_PLACEHOLDER: str = (
+    'Optional. Explain the notes and abbreviations you use in your card text,'
+    ' e.g. (!x) = not the similar word that starts with x.'
+)
+
+CARD_NOTATION_DESCRIPTION: str = (
+    'Sent with every AI request, for all decks: answer checks, learning memory updates and'
+    " Today's Study summaries."
 )
 
 
@@ -129,6 +143,7 @@ class ConfigDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('AI Typed Answer Checker — Config')
         self.setMinimumWidth(520)
+        self.resize(560, 520)
         self._config: dict = mw.addonManager.getConfig(ADDON_MODULE) or {}
         self._tempPrompts: dict[str, str] = {}
         self._tempSummaryLanguages: dict[str, str] = {}
@@ -141,29 +156,42 @@ class ConfigDialog(QDialog):
 
     def _buildUi(self) -> None:
         layout = QVBoxLayout(self)
-        layout.addWidget(self._buildModelSection())
-        layout.addWidget(self._buildPromptSection())
-        layout.addWidget(self._buildResetSection())
+        self._modelsTab = self._buildModelsTab()
+        self._tabs = QTabWidget()
+        self._tabs.addTab(self._modelsTab, 'Models')
+        self._tabs.addTab(self._buildPromptsTab(), 'Prompts')
+        self._tabs.addTab(self._buildCardNotationTab(), 'Card notation')
+        self._tabs.addTab(self._buildResetTab(), 'Reset')
+        layout.addWidget(self._tabs)
         layout.addWidget(self._buildButtonBox())
 
-    def _buildModelSection(self) -> QGroupBox:
-        box = QGroupBox('AI Model Configuration')
-        layout = QVBoxLayout(box)
+    def _buildModelsTab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
 
         self._modelErrorLabel = QLabel('At least one model must be selected.')
         self._modelErrorLabel.setStyleSheet('color: red;')
         self._modelErrorLabel.setVisible(False)
         layout.addWidget(self._modelErrorLabel)
 
+        layout.addWidget(self._buildModelListArea())
+        layout.addLayout(self._buildApiKeyRow())
+        layout.addLayout(self._buildClaudeApiKeyRow())
+        return tab
+
+    def _buildModelListArea(self) -> QScrollArea:
         self._modelListContainer = QWidget()
         self._modelListLayout = QVBoxLayout(self._modelListContainer)
         self._modelListLayout.setContentsMargins(0, 0, 0, 0)
         self._modelListLayout.setSpacing(2)
-        layout.addWidget(self._modelListContainer)
-
-        layout.addLayout(self._buildApiKeyRow())
-        layout.addLayout(self._buildClaudeApiKeyRow())
-        return box
+        self._modelListLayout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        scrollArea = QScrollArea()
+        scrollArea.setWidgetResizable(True)
+        scrollArea.setFrameShape(QFrame.Shape.NoFrame)
+        scrollArea.setWidget(self._modelListContainer)
+        self._modelListContainer.setAutoFillBackground(False)
+        scrollArea.viewport().setAutoFillBackground(False)
+        return scrollArea
 
     def _buildModelComboOptions(self) -> list[str]:
         return ['None'] + PRESET_MODELS + ['Custom']
@@ -326,9 +354,9 @@ class ConfigDialog(QDialog):
         row.addWidget(self._claudeApiKeyEdit)
         return row
 
-    def _buildPromptSection(self) -> QGroupBox:
-        box = QGroupBox('Prompt Configuration')
-        layout = QVBoxLayout(box)
+    def _buildPromptsTab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
         layout.addLayout(self._buildPromptSettingsRow())
         self._customPromptCheck = QCheckBox('Customised prompt')
         layout.addWidget(self._customPromptCheck)
@@ -339,7 +367,19 @@ class ConfigDialog(QDialog):
         )
         layout.addWidget(self._promptEdit)
         layout.addWidget(self._buildSummaryLanguageRow())
-        return box
+        return tab
+
+    def _buildCardNotationTab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        description = QLabel(CARD_NOTATION_DESCRIPTION)
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        self._cardNotationEdit = QTextEdit()
+        self._cardNotationEdit.setAcceptRichText(False)
+        self._cardNotationEdit.setPlaceholderText(CARD_NOTATION_PLACEHOLDER)
+        layout.addWidget(self._cardNotationEdit)
+        return tab
 
     def _buildSummaryLanguageRow(self) -> QWidget:
         self._summaryLanguageRow = QWidget()
@@ -365,16 +405,17 @@ class ConfigDialog(QDialog):
         row.addWidget(self._promptSettingsCombo)
         return row
 
-    def _buildResetSection(self) -> QGroupBox:
-        box = QGroupBox('Reset')
-        layout = QVBoxLayout(box)
+    def _buildResetTab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
         resetButton = QPushButton('Reset to default settings')
         resetButton.clicked.connect(self._resetToDefaults)
         layout.addWidget(resetButton)
         clearMemoryButton = QPushButton('Clear learning memory (all decks)')
         clearMemoryButton.clicked.connect(self._clearMemory)
         layout.addWidget(clearMemoryButton)
-        return box
+        layout.addStretch()
+        return tab
 
     def _clearMemory(self) -> None:
         if askUser('Clear the AI learning memory for all decks? This cannot be undone.'):
@@ -547,6 +588,7 @@ class ConfigDialog(QDialog):
 
         self._apiKeyEdit.setText(self._config.get('apiKey', ''))
         self._claudeApiKeyEdit.setText(self._config.get('claudeApiKey', ''))
+        self._cardNotationEdit.setPlainText(self._config.get('cardNotation', ''))
         self._loadSummaryLanguages()
 
         self._isLoading = False
@@ -587,6 +629,7 @@ class ConfigDialog(QDialog):
 
         if not resolvedModels:
             self._modelErrorLabel.setVisible(True)
+            self._tabs.setCurrentWidget(self._modelsTab)
             return
 
         deckPrompts: dict[str, str] = {}
@@ -605,6 +648,7 @@ class ConfigDialog(QDialog):
             'apiKey': self._apiKeyEdit.text().strip(),
             'claudeApiKey': self._claudeApiKeyEdit.text().strip(),
             'summaryLanguages': self._buildSummaryLanguagesConfig(),
+            'cardNotation': self._cardNotationEdit.toPlainText().strip(),
             'prompts': {
                 'default': self._tempPrompts.get(DEFAULT_PROMPT_SETTINGS_KEY, DEFAULT_PROMPT),
                 'decks': deckPrompts,
@@ -615,6 +659,13 @@ class ConfigDialog(QDialog):
         self.accept()
 
     def _resetToDefaults(self) -> None:
+        if not askUser(
+            'Reset all settings to their defaults? This clears both API keys, all prompts and the'
+            ' card notation, and cannot be undone. The learning memory is kept.',
+            parent = self,
+            defaultno = True,
+        ):
+            return
         mw.addonManager.writeConfig(ADDON_MODULE, DEFAULT_CONFIG)
         self._config = dict(DEFAULT_CONFIG)
         self._loadValues()

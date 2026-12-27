@@ -7,6 +7,8 @@ from typing import Optional
 from anki.cards import Card
 from aqt import mw
 
+from .prompt import buildCardNotationBlock
+
 MAX_MEMORY_POINTS: int = 20
 MAX_POINT_LENGTH: int = 300
 
@@ -36,7 +38,7 @@ MEMORY_UPDATE_PROMPT: str = (
     "Learner's answer: {userAnswer}\n"
     "Latest AI feedback: {aiResponse}\n"
     "Learner's self-rating: {easeLabel}\n"
-    "{cardStats}\n"
+    "{cardStats}{cardNotationBlock}\n\n"
     "Current memory:\n{currentMemory}\n\n"
     + MEMORY_OUTPUT_INSTRUCTIONS
 )
@@ -46,7 +48,7 @@ DAILY_MEMORY_UPDATE_PROMPT: str = (
     + 'The learner has just finished today\'s study session for the deck "{deckName}". Below'
     " are up to {cardLimit} of the cards they forgot (graded again) today, the ones forgotten"
     " most often today first. {cardFieldsExplanation}\n\n"
-    "{cards}\n\n"
+    "{cards}{cardNotationBlock}\n\n"
     "Compare what the learner typed with the expected answers to find what went wrong, and"
     " produce an updated memory.\n\n"
     "Current memory:\n{currentMemory}\n\n"
@@ -191,7 +193,8 @@ def parseMemoryResponse(text: str, maxPoints: int = MAX_MEMORY_POINTS) -> Option
 
 
 def getDeckName(card: Card) -> str:
-    deck = mw.col.decks.get(card.did)
+    """The card's home deck, also while it is studied in a filtered deck."""
+    deck = mw.col.decks.get(card.odid or card.did)
     return deck['name'] if deck else ''
 
 
@@ -290,6 +293,7 @@ def buildMemoryUpdatePrompt(
     aiResponse: str,
     ease: int,
     cardStats: str,
+    cardNotation: str = '',
     maxPoints: int = MAX_MEMORY_POINTS,
 ) -> str:
     return MEMORY_UPDATE_PROMPT.format(
@@ -299,6 +303,7 @@ def buildMemoryUpdatePrompt(
         aiResponse = aiResponse,
         easeLabel = EASE_LABELS.get(ease, 'unknown'),
         cardStats = cardStats,
+        cardNotationBlock = buildCardNotationBlock(cardNotation),
         currentMemory = _formatCurrentMemory(currentMemory),
         maxPoints = maxPoints,
     )
@@ -310,6 +315,7 @@ def buildDailyMemoryUpdatePrompt(
     cardLimit: int,
     cardFieldsExplanation: str,
     cards: str,
+    cardNotation: str = '',
     maxPoints: int = MAX_MEMORY_POINTS,
 ) -> str:
     return DAILY_MEMORY_UPDATE_PROMPT.format(
@@ -317,6 +323,7 @@ def buildDailyMemoryUpdatePrompt(
         cardLimit = cardLimit,
         cardFieldsExplanation = cardFieldsExplanation,
         cards = cards,
+        cardNotationBlock = buildCardNotationBlock(cardNotation),
         currentMemory = _formatCurrentMemory(currentMemory),
         maxPoints = maxPoints,
     )
